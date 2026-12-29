@@ -44,12 +44,14 @@ namespace Aws
             ProfileCollectionConfig() noexcept;
 
             /**
-             * (Optional) Config file path. If empty, uses AWS_CONFIG_FILE or ~/.aws/config.
+             * (Optional) Config file path. If not set, uses AWS_CONFIG_FILE or ~/.aws/config.
+             * An empty string counts as set, so no config file is loaded.
              */
             ByteCursor ConfigFileNameOverride;
 
             /**
-             * (Optional) Credentials file path. If empty, uses AWS_SHARED_CREDENTIALS_FILE or ~/.aws/credentials.
+             * (Optional) Credentials file path. If not set, uses AWS_SHARED_CREDENTIALS_FILE or ~/.aws/credentials.
+             * An empty string counts as set, so no credentials file is loaded.
              */
             ByteCursor CredentialsFileNameOverride;
         };
@@ -119,8 +121,9 @@ namespace Aws
 
             /**
              * Parses the config and credentials files and merges them. Credentials file values win.
+             * A file that is missing or cannot be parsed is skipped. If both are skipped, the collection is empty.
              *
-             * @return the merged collection, or nullptr on failure.
+             * @return the merged collection, or nullptr if the merge fails.
              */
             static std::shared_ptr<ProfileCollection> CreateFromFiles(
                 const ProfileCollectionConfig &config = ProfileCollectionConfig(),
@@ -163,7 +166,7 @@ namespace Aws
             Vector<Profile> GetSections(ProfileSectionType type) const;
 
             /**
-             * @return overrideName if set, otherwise AWS_PROFILE, otherwise "default".
+             * @return overrideName if set (even to an empty string), otherwise AWS_PROFILE, otherwise "default".
              */
             static String ResolveProfileName(
                 ByteCursor overrideName = ByteCursor{0, nullptr},

@@ -229,8 +229,8 @@ namespace Aws
                 std::shared_ptr<Io::RetryStrategy> RetryStrategy;
 
                 /**
-                 * (Optional) Merged profiles from ProfileCollection::CreateFromFiles,
-                 * used instead of reading the files.
+                 * (Optional) Merged profiles from ProfileCollection::CreateFromFiles or
+                 * ProfileCollection::CreateFromMerge, used instead of reading the files.
                  * When set, ConfigFileNameOverride and CredentialsFileNameOverride are ignored.
                  */
                 std::shared_ptr<Aws::Crt::ProfileCollection> ProfileCollection;
