@@ -6,6 +6,7 @@
 #include <aws/crt/Profile.h>
 
 #include <aws/common/byte_buf.h>
+#include <aws/common/hash_table.h>
 #include <aws/common/string.h>
 #include <aws/sdkutils/aws_profile.h>
 
@@ -120,16 +121,15 @@ namespace Aws
         Map<String, String> Profile::GetProperties() const
         {
             Map<String, String> properties;
-            aws_profile_foreach_property(
-                m_profile,
-                [](const aws_profile_property *property, void *userData)
-                {
-                    static_cast<Map<String, String> *>(userData)->emplace(
-                        CopyString(aws_profile_property_get_name(property), ApiAllocator()),
-                        CopyString(aws_profile_property_get_value(property), ApiAllocator()));
-                    return AWS_OP_SUCCESS;
-                },
-                &properties);
+            const aws_hash_table *table = aws_profile_get_properties(m_profile);
+            for (aws_hash_iter iter = aws_hash_iter_begin(table); !aws_hash_iter_done(&iter); aws_hash_iter_next(&iter))
+            {
+                const auto *name = static_cast<const aws_string *>(iter.element.key);
+                const auto *property = static_cast<const aws_profile_property *>(iter.element.value);
+                properties.emplace(
+                    CopyString(name, ApiAllocator()),
+                    CopyString(aws_profile_property_get_value(property), ApiAllocator()));
+            }
             return properties;
         }
 
@@ -142,15 +142,13 @@ namespace Aws
                 return subProperties;
             }
 
-            aws_profile_property_foreach_sub_property(
-                property,
-                [](const aws_string *name, const aws_string *value, void *userData)
-                {
-                    static_cast<Map<String, String> *>(userData)->emplace(
-                        CopyString(name, ApiAllocator()), CopyString(value, ApiAllocator()));
-                    return AWS_OP_SUCCESS;
-                },
-                &subProperties);
+            const aws_hash_table *table = aws_profile_property_get_sub_properties(property);
+            for (aws_hash_iter iter = aws_hash_iter_begin(table); !aws_hash_iter_done(&iter); aws_hash_iter_next(&iter))
+            {
+                subProperties.emplace(
+                    CopyString(static_cast<const aws_string *>(iter.element.key), ApiAllocator()),
+                    CopyString(static_cast<const aws_string *>(iter.element.value), ApiAllocator()));
+            }
             return subProperties;
         }
 
@@ -252,24 +250,18 @@ namespace Aws
 
         Vector<Profile> ProfileCollection::GetSections(ProfileSectionType type) const
         {
-            struct SectionsContext
-            {
-                aws_profile_collection *collection;
-                Vector<Profile> *sections;
-            };
-
             Vector<Profile> sections;
-            SectionsContext context{m_collection.get(), &sections};
-            aws_profile_collection_foreach_section(
-                m_collection.get(),
-                ToProfileSectionType(type),
-                [](const aws_profile *section, void *userData)
-                {
-                    auto *context = static_cast<SectionsContext *>(userData);
-                    context->sections->push_back(Profile(context->collection, section));
-                    return AWS_OP_SUCCESS;
-                },
-                &context);
+            const aws_hash_table *table =
+                aws_profile_collection_get_sections(m_collection.get(), ToProfileSectionType(type));
+            if (!table)
+            {
+                return sections;
+            }
+
+            for (aws_hash_iter iter = aws_hash_iter_begin(table); !aws_hash_iter_done(&iter); aws_hash_iter_next(&iter))
+            {
+                sections.push_back(Profile(m_collection.get(), static_cast<const aws_profile *>(iter.element.value)));
+            }
             return sections;
         }
 
