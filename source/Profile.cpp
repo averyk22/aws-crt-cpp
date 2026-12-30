@@ -35,20 +35,9 @@ namespace Aws
                 }
             }
 
-            const aws_profile_property *FindProperty(
-                const aws_profile *profile,
-                ByteCursor name,
-                Allocator *allocator) noexcept
+            String ToString(ByteCursor value)
             {
-                aws_string *propertyName = aws_string_new_from_cursor(allocator, &name);
-                if (!propertyName)
-                {
-                    return nullptr;
-                }
-
-                const aws_profile_property *property = aws_profile_get_property(profile, propertyName);
-                aws_string_destroy(propertyName);
-                return property;
+                return value.ptr ? String(reinterpret_cast<const char *>(value.ptr), value.len) : String();
             }
 
             String CopyString(const aws_string *value, Allocator *allocator)
@@ -67,89 +56,81 @@ namespace Aws
         {
         }
 
-        Profile::Profile(aws_profile_collection *collection, const aws_profile *profile) noexcept
-            : m_collection(aws_profile_collection_acquire(collection), aws_profile_collection_release),
-              m_profile(profile)
+        Profile::Profile(const aws_profile *profile) : m_name(CopyString(aws_profile_get_name(profile), ApiAllocator()))
         {
+            const aws_hash_table *properties = aws_profile_get_properties(profile);
+            for (aws_hash_iter iter = aws_hash_iter_begin(properties); !aws_hash_iter_done(&iter);
+                 aws_hash_iter_next(&iter))
+            {
+                const auto *property = static_cast<const aws_profile_property *>(iter.element.value);
+                String name = CopyString(static_cast<const aws_string *>(iter.element.key), ApiAllocator());
+
+                Map<String, String> subProperties;
+                const aws_hash_table *subTable = aws_profile_property_get_sub_properties(property);
+                for (aws_hash_iter subIter = aws_hash_iter_begin(subTable); !aws_hash_iter_done(&subIter);
+                     aws_hash_iter_next(&subIter))
+                {
+                    subProperties.emplace(
+                        CopyString(static_cast<const aws_string *>(subIter.element.key), ApiAllocator()),
+                        CopyString(static_cast<const aws_string *>(subIter.element.value), ApiAllocator()));
+                }
+                if (!subProperties.empty())
+                {
+                    m_subProperties.emplace(name, std::move(subProperties));
+                }
+
+                m_properties.emplace(
+                    std::move(name), CopyString(aws_profile_property_get_value(property), ApiAllocator()));
+            }
         }
 
-        String Profile::GetName() const
+        const String &Profile::GetName() const noexcept
         {
-            return CopyString(aws_profile_get_name(m_profile), ApiAllocator());
+            return m_name;
         }
 
         bool Profile::HasProperty(ByteCursor name) const noexcept
         {
-            return FindProperty(m_profile, name, ApiAllocator()) != nullptr;
+            return m_properties.find(ToString(name)) != m_properties.end();
         }
 
         Optional<String> Profile::GetProperty(ByteCursor name) const noexcept
         {
-            const aws_profile_property *property = FindProperty(m_profile, name, ApiAllocator());
-            if (!property)
+            const auto property = m_properties.find(ToString(name));
+            if (property == m_properties.end())
             {
                 return {};
             }
 
-            return CopyString(aws_profile_property_get_value(property), ApiAllocator());
+            return property->second;
         }
 
         Optional<String> Profile::GetSubProperty(ByteCursor propertyName, ByteCursor subPropertyName) const noexcept
         {
-            const aws_profile_property *property = FindProperty(m_profile, propertyName, ApiAllocator());
-            if (!property)
+            const auto subProperties = m_subProperties.find(ToString(propertyName));
+            if (subProperties == m_subProperties.end())
             {
                 return {};
             }
 
-            aws_string *name = aws_string_new_from_cursor(ApiAllocator(), &subPropertyName);
-            if (!name)
+            const auto value = subProperties->second.find(ToString(subPropertyName));
+            if (value == subProperties->second.end())
             {
                 return {};
             }
 
-            const aws_string *value = aws_profile_property_get_sub_property(property, name);
-            aws_string_destroy(name);
-            if (!value)
-            {
-                return {};
-            }
-
-            return CopyString(value, ApiAllocator());
+            return value->second;
         }
 
-        Map<String, String> Profile::GetProperties() const
+        const Map<String, String> &Profile::GetProperties() const noexcept
         {
-            Map<String, String> properties;
-            const aws_hash_table *table = aws_profile_get_properties(m_profile);
-            for (aws_hash_iter iter = aws_hash_iter_begin(table); !aws_hash_iter_done(&iter); aws_hash_iter_next(&iter))
-            {
-                const auto *name = static_cast<const aws_string *>(iter.element.key);
-                const auto *property = static_cast<const aws_profile_property *>(iter.element.value);
-                properties.emplace(
-                    CopyString(name, ApiAllocator()),
-                    CopyString(aws_profile_property_get_value(property), ApiAllocator()));
-            }
-            return properties;
+            return m_properties;
         }
 
         Map<String, String> Profile::GetSubProperties(ByteCursor propertyName) const
         {
-            Map<String, String> subProperties;
-            const aws_profile_property *property = FindProperty(m_profile, propertyName, ApiAllocator());
-            if (!property)
-            {
-                return subProperties;
-            }
-
-            const aws_hash_table *table = aws_profile_property_get_sub_properties(property);
-            for (aws_hash_iter iter = aws_hash_iter_begin(table); !aws_hash_iter_done(&iter); aws_hash_iter_next(&iter))
-            {
-                subProperties.emplace(
-                    CopyString(static_cast<const aws_string *>(iter.element.key), ApiAllocator()),
-                    CopyString(static_cast<const aws_string *>(iter.element.value), ApiAllocator()));
-            }
-            return subProperties;
+            const auto subProperties = m_subProperties.find(ToString(propertyName));
+            return subProperties == m_subProperties.end() ? Map<String, String>{} : subProperties->second;
         }
 
         ProfileCollection::ProfileCollection(aws_profile_collection *collection) noexcept
@@ -245,7 +226,7 @@ namespace Aws
                 return {};
             }
 
-            return Profile(m_collection.get(), section);
+            return Profile(section);
         }
 
         Vector<Profile> ProfileCollection::GetSections(ProfileSectionType type) const
@@ -260,7 +241,7 @@ namespace Aws
 
             for (aws_hash_iter iter = aws_hash_iter_begin(table); !aws_hash_iter_done(&iter); aws_hash_iter_next(&iter))
             {
-                sections.push_back(Profile(m_collection.get(), static_cast<const aws_profile *>(iter.element.value)));
+                sections.push_back(Profile(static_cast<const aws_profile *>(iter.element.value)));
             }
             return sections;
         }

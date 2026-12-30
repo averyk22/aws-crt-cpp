@@ -57,8 +57,7 @@ namespace Aws
         };
 
         /**
-         * One section of a ProfileCollection. Keeps its collection alive, so it is safe to use after the
-         * ProfileCollection that returned it is gone.
+         * A copy of one section of a ProfileCollection, made when GetProfile, GetSection or GetSections is called.
          */
         class AWS_CRT_CPP_API Profile final
         {
@@ -66,7 +65,7 @@ namespace Aws
             /**
              * @return the section name, such as "default" for [default] or [profile default].
              */
-            String GetName() const;
+            const String &GetName() const noexcept;
 
             /**
              * @return true if the section has a property with this name.
@@ -87,7 +86,7 @@ namespace Aws
             /**
              * @return every property name and value, with the same values as GetProperty.
              */
-            Map<String, String> GetProperties() const;
+            const Map<String, String> &GetProperties() const noexcept;
 
             /**
              * @return every sub property name and value of the property, or an empty map if it has none.
@@ -97,10 +96,11 @@ namespace Aws
           private:
             friend class ProfileCollection;
 
-            Profile(aws_profile_collection *collection, const aws_profile *profile) noexcept;
+            explicit Profile(const aws_profile *profile);
 
-            ScopedResource<aws_profile_collection> m_collection;
-            const aws_profile *m_profile;
+            String m_name;
+            Map<String, String> m_properties;
+            Map<String, Map<String, String>> m_subProperties;
         };
 
         /**
